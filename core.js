@@ -120,7 +120,7 @@ const enter = (node, x = 18) => {
 
 // 部分嵌入环境禁止访问 localStorage，此时记录只保留到页面关闭
 const KEY = 'bio-tree'
-BIO.store = { done: {}, last: '', quiz: {}, star: {} }
+BIO.store = { done: {}, last: '', quiz: {}, star: {}, runs: {} }
 try {
   Object.assign(BIO.store, JSON.parse(localStorage.getItem(KEY)))
   BIO.persistent = true
@@ -130,6 +130,8 @@ try {
 BIO.save = () => {
   if (BIO.persistent) localStorage.setItem(KEY, JSON.stringify(BIO.store))
 }
+// 同时打开多个标签页时共用最新记录
+addEventListener('storage', e => { if (e.key === KEY && e.newValue) Object.assign(BIO.store, JSON.parse(e.newValue)) })
 
 // 图形进入视口附近才绘制，离开视口后暂停动画
 const frames = new Map()

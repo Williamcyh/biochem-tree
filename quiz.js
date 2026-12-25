@@ -150,9 +150,28 @@ const inMode = {
 }
 const selection = () => BIO.quiz.filter(q => (!setup.ch.size || setup.ch.has(q.ch)) && setup.kind.has(q.k) && inMode[setup.mode](q))
 
+// 未完成的刷题：place 为知识点编号，从选题页开始的一轮为空字符串
+const pointRun = id => ({ place: id, list: BIO.quiz.filter(q => q.p === id), title: POINTS[INDEX.get(id)].t })
+const revive = ({ ids, i, wrong, ...rest }) => {
+  const find = id => BIO.quiz.find(q => q.id === id)
+  // 题库更新后略过已经不存在的题目
+  return { ...rest, list: ids.map(find).filter(Boolean), i: ids.slice(0, i).filter(find).length, wrong: wrong.map(find).filter(Boolean), resumed: true }
+}
+const unfinished = main => {
+  const runs = Object.entries(BIO.store.runs).sort((a, b) => b[1].at - a[1].at)
+  if (!runs.length) return null
+  return H('section', { class: 'unfinished' }, H('h2', {}, '继续上次的刷题'),
+    H('ul', {}, runs.map(([place, saved]) => H('li', {},
+      H('div', {}, H('b', {}, saved.title),
+        H('small', { class: 'mute' }, `已完成 ${saved.i} / ${saved.ids.length} 题，错 ${saved.wrong.length} 题　${new Date(saved.at).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })}`),
+        H('progress', { max: saved.ids.length, value: saved.i, 'aria-label': `${saved.title}的进度` })),
+      H('button', { class: 'button hot', type: 'button', onclick: () => swap(() => run(main, revive(BIO.store.runs[place]))) }, '继续'),
+      H('button', { class: 'link', type: 'button', onclick() { delete BIO.store.runs[place]; BIO.save(); this.closest(runs.length > 1 && this.closest('ul').childElementCount > 1 ? 'li' : 'section').remove() } }, '移除')))))
+}
+
 BIO.quizPage = (main, target) => {
   main.className = 'quiz'
-  if (INDEX.has(target)) return run(main, BIO.quiz.filter(q => q.p === target), POINTS[INDEX.get(target)].t)
+  if (INDEX.has(target)) return run(main, BIO.store.runs[target] ? revive(BIO.store.runs[target]) : pointRun(target))
   const mod = BIO.tree.find(m => m.id === target)
   if (mod) setup.ch = new Set([mod.id])
   const start = H('button', { class: 'button hot big', type: 'button' })
@@ -161,7 +180,12 @@ BIO.quizPage = (main, target) => {
     start.textContent = n ? `开始刷题（${n} 道）` : '当前条件下没有题目'
     start.disabled = !n
   }
-  start.onclick = () => swap(() => run(main, setup.random ? shuffle(selection()) : selection(), '刷题'))
+  const title = () => {
+    const names = BIO.tree.filter(m => setup.ch.has(m.id)).map(m => m.t)
+    const range = !names.length ? '全部章节' : names.length > 2 ? `${names.length} 个章节` : names.join('、')
+    return `刷题：${range}${setup.mode === 'all' ? '' : `，${MODES.find(m => m[0] === setup.mode)[1]}`}`
+  }
+  start.onclick = () => swap(() => run(main, { place: '', list: setup.random ? shuffle(selection()) : selection(), title: title() }))
   const chip = (set, value, label) => H('button', {
     type: 'button', class: 'chip', 'aria-pressed': set.has(value),
     onclick() {
@@ -180,7 +204,9 @@ BIO.quizPage = (main, target) => {
   main.replaceChildren(
     H('section', { class: 'hero' }, BIO.drift(['gene', 'amino', 'virus', 'enzyme', 'nucleic', 'bacterium', 'atp', 'clinic', 'energy', 'key']), H('h1', {}, '刷题'),
       H('p', {}, `共 ${BIO.quiz.length} 道，来自课件章节习题、小测和各知识点练习。每道题都能回到对应知识点。`),
-      tried.length > 0 && H('p', { class: 'mute' }, `已做 ${tried.length} 道，最近一次答对 ${tried.filter(r => r.ok).length} 道`)),
+      tried.length > 0 && H('p', { class: 'mute' }, `已做 ${tried.length} 道，最近一次答对 ${tried.filter(r => r.ok).length} 道`),
+      H('p', { class: 'mute' }, BIO.persistent ? '刷题进度、错题和收藏会自动保存在这个浏览器里。' : '当前网站不能保存记录，关闭页面后进度会清除。')),
+    unfinished(main) ?? '',
     H('section', { class: 'setup' },
       ...['上', '下'].map(b => H('fieldset', {}, H('legend', {}, `生化${b}`), BIO.tree.filter(m => m.book === b).map(chapter))),
       H('fieldset', {}, H('legend', {}, '题型'), Object.entries(KIND).map(([k, name]) => chip(setup.kind, k, name))),
@@ -224,21 +250,20 @@ function peptide(made) {
 
 // 网页更新后恢复正在进行的刷题与未提交的文字
 let session = null
-BIO.snapshot = () => ({ session: session && $('.run') ? { ...session(), text: $$('.run .stage input, .run .stage textarea').map(n => n.value) } : null })
+BIO.snapshot = () => ({ session: session && $('.run') ? session() : null })
 BIO.resume = data => {
-  if (!data?.session || !location.hash.startsWith('#quiz')) return
-  const { ids, i, wrong, title, text, made } = data.session
-  const find = id => BIO.quiz.find(q => q.id === id)
-  const list = ids.map(find)
-  if (list.some(q => !q)) return
-  run(main, list, title, i, wrong.map(find), made ?? 0)
-  $$('.run .stage input, .run .stage textarea').forEach((n, k) => { n.value = text[k] ?? '' })
+  if (data?.session && location.hash.startsWith('#quiz')) run(main, revive(data.session))
 }
 
-function run(main, list, title, i = 0, wrong = [], made = 0) {
+function run(main, { place, list, title, i = 0, wrong = [], made = 0, text = [], resumed = false }) {
   const chain = peptide(made)
-  session = () => ({ ids: list.map(q => q.id), i, wrong: wrong.map(q => q.id), title, made: chain.made() })
+  let answered = false
   const stage = H('div', { class: 'stage' })
+  const fields = () => $$('input, textarea', stage)
+  // 当前题答完后，下次从后一题继续
+  session = () => ({ place, title, ids: list.map(q => q.id), i: i + answered, wrong: wrong.map(q => q.id), made: chain.made(), text: answered ? [] : fields().map(n => n.value), at: Date.now() })
+  const keep = () => { BIO.store.runs[place] = session(); BIO.save() }
+  stage.addEventListener('input', keep)
   const meter = H('i')
   const count = H('span', { class: 'mute' })
   const next = H('button', { class: 'button hot', type: 'button' }, '下一题')
@@ -248,23 +273,39 @@ function run(main, list, title, i = 0, wrong = [], made = 0) {
     meter.style.transform = `scaleX(${i / list.length})`
     const q = list[i]
     next.textContent = '跳过'
-    const card = BIO.question(q, { onDone(right) { if (!right) wrong.push(q); chain.add(right); next.textContent = i + 1 < list.length ? '下一题' : '查看结果' } })
+    const card = BIO.question(q, { onDone(right) { answered = true; if (!right) wrong.push(q); chain.add(right); keep(); next.textContent = i + 1 < list.length ? '下一题' : '查看结果' } })
     stage.replaceChildren(card)
+    fields().forEach((n, k) => { n.value = text[k] ?? '' })
+    text = []
     enter(card, 40)
   }
   const end = () => {
+    delete BIO.store.runs[place]
+    BIO.save()
     meter.style.transform = 'scaleX(1)'
     count.textContent = ''
     next.remove()
     stage.replaceChildren(H('div', { class: 'end' }, H('h2', {}, wrong.length ? `完成，${wrong.length} 道需要复习` : '全部完成'),
       wrong.length > 0 && H('ul', {}, [...new Set(wrong.map(q => q.p))].map(id => H('li', {}, H('a', { href: `#${id}` }, POINTS[INDEX.get(id)].t)))),
       H('div', { class: 'actions' },
-        wrong.length > 0 && H('button', { class: 'button hot', type: 'button', onclick: () => run(main, wrong, title) }, '重做错题'),
+        wrong.length > 0 && H('button', { class: 'button hot', type: 'button', onclick: () => run(main, { place, list: wrong, title }) }, '重做错题'),
         H('button', { class: 'button', type: 'button', onclick: () => BIO.quizPage(main, '') }, '返回选题'))))
   }
-  next.onclick = () => { i++; show() }
+  next.onclick = () => {
+    i++
+    answered = false
+    stage.replaceChildren()
+    keep()
+    show()
+  }
+  const again = () => {
+    delete BIO.store.runs[place]
+    BIO.save()
+    run(main, place ? pointRun(place) : { place, list, title })
+  }
   main.replaceChildren(H('section', { class: 'run' },
-    H('div', { class: 'top' }, H('button', { class: 'link', type: 'button', onclick: () => BIO.quizPage(main, '') }, '返回选题'), H('h1', {}, title), count),
+    H('div', { class: 'top' }, H('button', { class: 'link', type: 'button', onclick: () => BIO.quizPage(main, '') }, '返回选题'), H('h1', {}, title),
+      resumed && H('button', { class: 'link', type: 'button', onclick: again }, '从第一题重做'), count),
     H('div', { class: 'meter' }, meter), chain.node, stage, H('div', { class: 'actions end' }, H('span', { class: 'mute keys' }, '键盘：1–4 选择，回车进入下一题'), next)))
   show()
 }
