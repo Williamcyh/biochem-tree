@@ -201,24 +201,32 @@ function relations(p) {
     H('div', { class: 'net' }, column(left), wires(left, -1), H('b', {}, p.t), wires(right, 1), column(right)))
 }
 
-// 网课播放器：B 站官方嵌入播放器，从对应时间开始。页面过渡完成后再载入，保证切换流畅
+// 网课播放器：B 站官方嵌入播放器。点击封面后载入并从对应时间自动播放
 let framed = true
 function theater(p) {
   if (!p.v.length) return null
   const stage = H('div', { class: 'screen' })
   const label = H('p', { class: 'mute' })
+  const hint = H('p', { class: 'mute', role: 'status' })
+  const outside = H('a', { target: '_blank', rel: 'noopener' })
   let at = 0
+  let playing = false
   const show = i => {
     at = i
     const v = p.v[i]
+    const start = () => { playing = true; show(at); $('iframe', stage)?.focus() }
     label.textContent = `${v.name}，${v.from}–${v.to}。时间依据字幕定位，可能有约一分钟误差。`
-    stage.replaceChildren(framed
-      ? H('iframe', { src: v.src, title: `${p.t}：${v.name}`, allow: 'fullscreen; encrypted-media; picture-in-picture', allowfullscreen: true, scrolling: 'no', sandbox: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation' })
-      : H('div', { class: 'blocked' }, H('p', {}, '当前网站禁止嵌入外部视频，无法在页面内播放。'),
-        H('a', { class: 'button', href: v.url, target: '_blank', rel: 'noopener' }, `在 B 站观看 ${v.from}–${v.to}`)))
+    outside.href = v.url
+    outside.textContent = `在 B 站观看 ${v.from}–${v.to}`
+    hint.textContent = playing && framed ? '首次载入可能需要一些时间。手机上如果出现播放按钮，请再点一次。' : ''
+    stage.replaceChildren(!framed ? H('div', { class: 'blocked' }, H('p', {}, '当前网站禁止嵌入外部视频，请使用下方链接观看。'))
+      : playing ? H('iframe', { src: v.src, title: `${p.t}：${v.name}`, allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', scrolling: 'no', sandbox: 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation' })
+        : H('button', { type: 'button', class: 'cover', onclick: start },
+          S('svg', { viewBox: '0 0 64 64', 'aria-hidden': 'true' }, S('circle', { cx: 32, cy: 32, r: 31 }), S('path', { d: 'M26,20L46,32L26,44Z' })),
+          H('b', {}, `播放 ${v.from}–${v.to}`), H('span', {}, v.name)))
   }
   const node = H('section', { class: 'theater' }, H('h2', {}, '网课讲解'),
-    p.v.length > 1 && BIO.segment(p.v.map((v, i) => [i, `片段 ${i + 1}　${v.from}–${v.to}`]), 0, i => show(+i)), stage, label)
+    p.v.length > 1 && BIO.segment(p.v.map((v, i) => [i, `片段 ${i + 1}　${v.from}–${v.to}`]), 0, i => show(+i)), stage, hint, label, H('p', {}, outside))
   node.mount = () => show(at)
   return node
 }
